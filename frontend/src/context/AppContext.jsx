@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useMemo } from "react";
+import { createContext, useContext, useEffect, useState, useMemo, useRef } from "react";
 import axios from "axios";
 import { useAuth, useUser } from "@clerk/clerk-react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -27,15 +27,29 @@ export const AppProvider = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Establish / refresh the __session HTTP-only cookie
-  const syncSessionCookie = async () => {
-    const token = await getToken();
-    if (!token) return false;
-    await axios.post("/api/auth/session", { token });
-    return true;
-  };
+  const authRef = useRef({ getToken, isSignedIn });
+  authRef.current = { getToken, isSignedIn };
 
-  // On sign-in: set cookie first, then expose user to the rest of the app
+  // Attach a fresh Clerk Bearer token on outgoing API requests so auth works
+  // cross-origin even when third-party cookies are blocked.
+  useEffect(() => {
+    const interceptorId = axios.interceptors.request.use(async (config) => {
+      if (authRef.current.isSignedIn) {
+        const token = await authRef.current.getToken();
+        if (token) {
+          config.headers = config.headers || {};
+          config.headers.Authorization = `Bearer ${token}`;
+        }
+      }
+      return config;
+    });
+
+    return () => {
+      axios.interceptors.request.eject(interceptorId);
+    };
+  }, []);
+
+  // On sign-in: expose user immediately (Bearer token handles auth) and best-effort sync cookie
   // On sign-out: clear cookie and reset state
   useEffect(() => {
     if (!isLoaded) return;
@@ -49,29 +63,16 @@ export const AppProvider = ({ children }) => {
       return;
     }
 
-    const establishSession = async () => {
-      try {
-        const ok = await syncSessionCookie();
-        if (ok) {
-          // Set user only AFTER cookie is confirmed set
-          setUser(clerkUser);
+    setUser(clerkUser);
+
+    getToken()
+      .then((token) => {
+        if (token) {
+          return axios.post("/api/auth/session", { token });
         }
-      } catch (err) {
-        console.error("Session sync failed", err);
-      }
-    };
-
-    establishSession();
+      })
+      .catch(() => {});
   }, [isLoaded, isSignedIn, clerkUser]);
-
-  // Keep the cookie fresh — Clerk JWTs expire in 60 s
-  useEffect(() => {
-    if (!isSignedIn) return;
-    const interval = setInterval(() => {
-      syncSessionCookie().catch(() => {});
-    }, 50 * 1000);
-    return () => clearInterval(interval);
-  }, [isSignedIn]);
 
   const fetchIsAdmin = async () => {
     try {

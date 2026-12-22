@@ -3,7 +3,12 @@ import logger from "../config/logger.js";
 import { clerkBreaker } from "../config/circuitBreakers.js";
 
 const getVerifiedUserId = async (req) => {
-  const token = req.cookies?.__auth_token;
+  const authHeader = req.headers?.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : null;
+  const token = bearerToken || req.cookies?.__auth_token;
   if (!token) return null;
   const payload = await verifyToken(token, {
     secretKey: process.env.CLERK_SECRET_KEY,

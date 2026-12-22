@@ -9,8 +9,16 @@ import logger from "../config/logger.js";
  */
 export const rateLimiter = (prefix, limit, windowSeconds) => {
   return async (req, res, next) => {
+    const forwarded = req.headers["x-forwarded-for"];
+    const forwardedIp = Array.isArray(forwarded)
+      ? forwarded[0]
+      : forwarded?.split(",")[0]?.trim();
     const ip =
-      req.ip || req.headers["x-forwarded-for"] || req.connection.remoteAddress;
+      req.ip ||
+      req.headers["x-real-ip"] ||
+      forwardedIp ||
+      req.socket?.remoteAddress ||
+      "unknown";
     const key = `ratelimit:${prefix}:${ip}`;
 
     try {
